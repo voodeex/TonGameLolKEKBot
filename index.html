@@ -1,0 +1,1065 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#0f172a">
+  <title>GromCase</title>
+  
+  <!-- Telegram WebApp Script -->
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  
+  <!-- React & Dependencies -->
+  <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+  <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.socket.io/4.7.4/socket.io.min.js"></script>
+  
+  <style>
+    * {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      -webkit-tap-highlight-color: transparent;
+      box-sizing: border-box;
+    }
+    
+    html, body, #root {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      overflow: hidden;
+      background: #0f172a;
+    }
+    
+    @keyframes float { 0%, 100% { transform: translateY(0px); } 50% { transform: translateY(-10px); } }
+    @keyframes pulse-glow { 0%, 100% { box-shadow: 0 0 20px rgba(139, 92, 246, 0.3); } 50% { box-shadow: 0 0 40px rgba(139, 92, 246, 0.6); } }
+    @keyframes shake { 0%, 100% { transform: translateX(0); } 10%, 30%, 50%, 70%, 90% { transform: translateX(-5px); } 20%, 40%, 60%, 80% { transform: translateX(5px); } }
+    @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+    @keyframes slideUp { from { transform: translateY(100%); opacity: 0; } to { transform: translateY(0); opacity: 1; } }
+    @keyframes fadeIn { from { opacity: 0; transform: scale(0.9); } to { opacity: 1; transform: scale(1); } }
+    @keyframes bounce { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-20px); } }
+    @keyframes rocket { 0% { transform: translateY(0) rotate(0deg); } 25% { transform: translateY(-5px) rotate(-2deg); } 50% { transform: translateY(-10px) rotate(0deg); } 75% { transform: translateY(-5px) rotate(2deg); } 100% { transform: translateY(0) rotate(0deg); } }
+    @keyframes crash { 0% { transform: rotate(0deg) scale(1); opacity: 1; } 50% { transform: rotate(180deg) scale(1.2); } 100% { transform: rotate(360deg) scale(0.5); opacity: 0.3; } }
+    @keyframes glow { 0%, 100% { filter: drop-shadow(0 0 10px rgba(34, 197, 94, 0.5)); } 50% { filter: drop-shadow(0 0 30px rgba(34, 197, 94, 0.8)); } }
+    @keyframes caseOpen { 0% { transform: scale(1) rotateY(0deg); } 50% { transform: scale(1.2) rotateY(180deg); } 100% { transform: scale(1) rotateY(360deg); } }
+    @keyframes prizeReveal { 0% { transform: scale(0) rotate(-180deg); opacity: 0; } 100% { transform: scale(1) rotate(0deg); opacity: 1; } }
+    @keyframes wheelSpin { 0% { transform: rotate(0deg); } 100% { transform: rotate(1800deg); } }
+    
+    .animate-float { animation: float 3s ease-in-out infinite; }
+    .animate-pulse-glow { animation: pulse-glow 2s ease-in-out infinite; }
+    .animate-shake { animation: shake 0.5s ease-in-out; }
+    .animate-spin { animation: spin 1s linear infinite; }
+    .animate-bounce { animation: bounce 1s ease-in-out infinite; }
+    .animate-rocket { animation: rocket 1s ease-in-out infinite; }
+    .animate-crash { animation: crash 1s ease-out forwards; }
+    .animate-glow { animation: glow 1.5s ease-in-out infinite; }
+    .animate-case-open { animation: caseOpen 1s ease-in-out; }
+    .animate-prize-reveal { animation: prizeReveal 0.5s ease-out forwards; }
+    .animate-wheel-spin { animation: wheelSpin 5s cubic-bezier(0.2, 0.8, 0.3, 1) forwards; }
+    .animate-slide-up { animation: slideUp 0.3s ease-out; }
+    .animate-fade-in { animation: fadeIn 0.3s ease-out; }
+    
+    .scrollbar-hide::-webkit-scrollbar { display: none; }
+    .scrollbar-hide { -ms-overflow-style: none; scrollbar-width: none; }
+    
+    .safe-area-top { padding-top: env(safe-area-inset-top, 0); }
+    .safe-area-bottom { padding-bottom: env(safe-area-inset-bottom, 0); }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+  
+  <script type="text/babel">
+    const { useState, useEffect, useRef, useCallback, createContext, useContext } = React;
+
+    // ==================== CONFIGURATION ====================
+    const API_URL = window.location.origin + '/api';
+    const SOCKET_URL = window.location.origin;
+
+    // ==================== API CLIENT ====================
+    class ApiClient {
+      constructor() {
+        this.token = localStorage.getItem('gromcase_token');
+      }
+
+      setToken(token) {
+        this.token = token;
+        localStorage.setItem('gromcase_token', token);
+      }
+
+      clearToken() {
+        this.token = null;
+        localStorage.removeItem('gromcase_token');
+      }
+
+      async request(endpoint, options = {}) {
+        const headers = {
+          'Content-Type': 'application/json',
+          ...options.headers
+        };
+
+        if (this.token) {
+          headers['Authorization'] = `Bearer ${this.token}`;
+        }
+
+        const response = await fetch(`${API_URL}${endpoint}`, {
+          ...options,
+          headers
+        });
+
+        const data = await response.json();
+
+        if (!response.ok) {
+          throw new Error(data.error || 'Request failed');
+        }
+
+        return data;
+      }
+
+      // Auth
+      async authenticate(initData) {
+        const data = await this.request('/auth/telegram', {
+          method: 'POST',
+          body: JSON.stringify({ initData })
+        });
+        this.setToken(data.token);
+        return data;
+      }
+
+      async getMe() {
+        return this.request('/auth/me');
+      }
+
+      // User
+      async getProfile() {
+        return this.request('/users/profile');
+      }
+
+      async getBalance() {
+        return this.request('/users/balance');
+      }
+
+      async getTransactions(limit = 50) {
+        return this.request(`/users/transactions?limit=${limit}`);
+      }
+
+      async claimDailyReward() {
+        return this.request('/users/daily-reward', { method: 'POST' });
+      }
+
+      async getLeaderboard() {
+        return this.request('/users/leaderboard');
+      }
+
+      async getReferralInfo() {
+        return this.request('/users/referral');
+      }
+
+      // Games
+      async getCrashState() {
+        return this.request('/games/crash/current');
+      }
+
+      async placeCrashBet(currency, amount, autoCashoutAt) {
+        return this.request('/games/crash/bet', {
+          method: 'POST',
+          body: JSON.stringify({ currency, amount, autoCashoutAt })
+        });
+      }
+
+      async cashoutCrash() {
+        return this.request('/games/crash/cashout', { method: 'POST' });
+      }
+
+      async getCases() {
+        return this.request('/games/cases');
+      }
+
+      async openCase(slug) {
+        return this.request(`/games/cases/${slug}/open`, { method: 'POST' });
+      }
+
+      async createPvpBattle(currency, amount) {
+        return this.request('/pvp/battle', {
+          method: 'POST',
+          body: JSON.stringify({ currency, amount })
+        });
+      }
+
+      // Payments
+      async getPaymentInfo() {
+        return this.request('/payments/info');
+      }
+
+      async requestWithdrawal(currency, amount, tonAddress) {
+        return this.request('/payments/withdraw', {
+          method: 'POST',
+          body: JSON.stringify({ currency, amount, tonAddress })
+        });
+      }
+    }
+
+    const api = new ApiClient();
+
+    // ==================== TELEGRAM WEBAPP ====================
+    const tg = window.Telegram?.WebApp;
+
+    const useTelegram = () => {
+      const [isReady, setIsReady] = useState(false);
+      const [user, setUser] = useState(null);
+
+      useEffect(() => {
+        if (tg) {
+          tg.ready();
+          tg.expand();
+          tg.enableClosingConfirmation();
+          setUser(tg.initDataUnsafe?.user || null);
+          tg.setHeaderColor('#0f172a');
+          tg.setBackgroundColor('#0f172a');
+          setIsReady(true);
+        } else {
+          // Demo mode
+          setUser({ id: 123456789, first_name: 'Demo', username: 'demo_user' });
+          setIsReady(true);
+        }
+      }, []);
+
+      const hapticFeedback = useCallback((type = 'impact', style = 'medium') => {
+        if (tg?.HapticFeedback) {
+          if (type === 'impact') tg.HapticFeedback.impactOccurred(style);
+          else if (type === 'notification') tg.HapticFeedback.notificationOccurred(style);
+          else if (type === 'selection') tg.HapticFeedback.selectionChanged();
+        }
+      }, []);
+
+      const showAlert = useCallback((message) => {
+        tg?.showAlert ? tg.showAlert(message) : alert(message);
+      }, []);
+
+      const showConfirm = useCallback((message) => {
+        return new Promise((resolve) => {
+          tg?.showConfirm ? tg.showConfirm(message, resolve) : resolve(confirm(message));
+        });
+      }, []);
+
+      const shareUrl = useCallback((url, text) => {
+        const shareLink = `https://t.me/share/url?url=${encodeURIComponent(url)}&text=${encodeURIComponent(text)}`;
+        tg?.openTelegramLink ? tg.openTelegramLink(shareLink) : window.open(shareLink);
+      }, []);
+
+      const openInvoice = useCallback((url) => {
+        return new Promise((resolve) => {
+          if (tg?.openInvoice) {
+            tg.openInvoice(url, (status) => resolve(status === 'paid'));
+          } else {
+            resolve(false);
+          }
+        });
+      }, []);
+
+      return { tg, isReady, user, hapticFeedback, showAlert, showConfirm, shareUrl, openInvoice };
+    };
+
+    // ==================== ICONS ====================
+    const Icons = {
+      Home: ({ active }) => <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke={active ? "#a855f7" : "#6b7280"} strokeWidth="2"><path d="M3 9l9-7 9 7v11a2 2 0 01-2 2H5a2 2 0 01-2-2V9z"/><path d="M9 22V12h6v10"/></svg>,
+      Trophy: ({ active }) => <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke={active ? "#a855f7" : "#6b7280"} strokeWidth="2"><path d="M6 9H4.5a2.5 2.5 0 010-5H6M18 9h1.5a2.5 2.5 0 000-5H18M4 22h16M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22M18 2H6v7a6 6 0 0012 0V2z"/></svg>,
+      Star: ({ active }) => <svg width="24" height="24" viewBox="0 0 24 24" fill={active ? "#a855f7" : "none"} stroke={active ? "#a855f7" : "#6b7280"} strokeWidth="2"><polygon points="12,2 15.09,8.26 22,9.27 17,14.14 18.18,21.02 12,17.77 5.82,21.02 7,14.14 2,9.27 8.91,8.26"/></svg>,
+      User: ({ active }) => <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke={active ? "#a855f7" : "#6b7280"} strokeWidth="2"><path d="M20 21v-2a4 4 0 00-4-4H8a4 4 0 00-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>,
+      Back: () => <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>,
+      Ton: () => <svg width="20" height="20" viewBox="0 0 56 56" fill="none"><path d="M28 56C43.464 56 56 43.464 56 28C56 12.536 43.464 0 28 0C12.536 0 0 12.536 0 28C0 43.464 12.536 56 28 56Z" fill="#0098EA"/><path d="M37.5603 15.6277H18.4386C14.9228 15.6277 12.6944 19.4202 14.4632 22.4861L26.2644 42.9409C27.0345 44.2765 28.9644 44.2765 29.7345 42.9409L41.5765 22.4861C43.3045 19.4202 41.0761 15.6277 37.5765 15.6277H37.5603ZM26.2604 36.8068L23.6107 31.8068L17.2644 20.6068C16.6929 19.6068 17.4028 18.3277 18.5765 18.3277H26.2644V36.8068H26.2604ZM38.7365 20.6068L32.3902 31.8068L29.7365 36.8068V18.3277H37.4244C38.5765 18.3277 39.3079 19.6068 38.7365 20.6068Z" fill="white"/></svg>
+    };
+
+    // ==================== APP CONTEXT ====================
+    const AppContext = createContext(null);
+    const useApp = () => useContext(AppContext);
+
+    // ==================== MAIN APP ====================
+    function GromCaseApp() {
+      const telegram = useTelegram();
+      const [isLoading, setIsLoading] = useState(true);
+      const [isAuthenticated, setIsAuthenticated] = useState(false);
+      const [activeTab, setActiveTab] = useState('home');
+      const [activeGame, setActiveGame] = useState(null);
+      const [user, setUser] = useState(null);
+      const [balance, setBalance] = useState({ stars: 0, ton: 0 });
+      const [socket, setSocket] = useState(null);
+
+      // Initialize app
+      useEffect(() => {
+        const init = async () => {
+          try {
+            // Try to authenticate with Telegram
+            if (tg?.initData) {
+              const authData = await api.authenticate(tg.initData);
+              setUser(authData.user);
+              setBalance({ stars: authData.user.balanceStars, ton: authData.user.balanceTon });
+              setIsAuthenticated(true);
+            } else {
+              // Demo mode - try existing token
+              const token = localStorage.getItem('gromcase_token');
+              if (token) {
+                try {
+                  const data = await api.getMe();
+                  setUser(data.user);
+                  setBalance({ stars: data.user.balanceStars, ton: data.user.balanceTon });
+                  setIsAuthenticated(true);
+                } catch (e) {
+                  // Token invalid, run in demo
+                  setUser({ id: 0, firstName: 'Demo', balanceStars: 100, balanceTon: 1 });
+                  setBalance({ stars: 100, ton: 1 });
+                }
+              } else {
+                // Pure demo mode
+                setUser({ id: 0, firstName: 'Demo', level: 1, balanceStars: 100, balanceTon: 1 });
+                setBalance({ stars: 100, ton: 1 });
+              }
+            }
+
+            // Connect socket
+            const newSocket = io(SOCKET_URL, { transports: ['websocket', 'polling'] });
+            newSocket.on('connect', () => console.log('Socket connected'));
+            setSocket(newSocket);
+
+          } catch (error) {
+            console.error('Init error:', error);
+            // Fallback to demo
+            setUser({ id: 0, firstName: 'Demo', level: 1 });
+            setBalance({ stars: 100, ton: 1 });
+          } finally {
+            setIsLoading(false);
+          }
+        };
+
+        init();
+
+        return () => socket?.disconnect();
+      }, []);
+
+      // Refresh balance
+      const refreshBalance = useCallback(async () => {
+        if (!isAuthenticated) return;
+        try {
+          const data = await api.getBalance();
+          setBalance({ stars: data.stars, ton: data.ton });
+        } catch (e) {
+          console.error('Failed to refresh balance:', e);
+        }
+      }, [isAuthenticated]);
+
+      // Navigation
+      const navigate = useCallback((tab, game = null) => {
+        telegram.hapticFeedback('selection');
+        setActiveTab(tab);
+        setActiveGame(game);
+      }, [telegram]);
+
+      const contextValue = {
+        telegram, api, socket,
+        user, setUser,
+        balance, setBalance, refreshBalance,
+        isAuthenticated,
+        navigate, activeTab, activeGame
+      };
+
+      if (isLoading) return <LoadingScreen />;
+
+      return (
+        <AppContext.Provider value={contextValue}>
+          <div className="h-full flex flex-col bg-gradient-to-b from-slate-950 via-slate-900 to-indigo-950 text-white overflow-hidden safe-area-top">
+            <main className="flex-1 overflow-y-auto overflow-x-hidden pb-20 scrollbar-hide">
+              {activeGame === 'crash' && <CrashGame />}
+              {activeGame === 'cases' && <CasesGame />}
+              {activeGame === 'pvp' && <PvpGame />}
+              {!activeGame && activeTab === 'home' && <HomePage />}
+              {!activeGame && activeTab === 'rating' && <RatingPage />}
+              {!activeGame && activeTab === 'bonuses' && <BonusesPage />}
+              {!activeGame && activeTab === 'profile' && <ProfilePage />}
+            </main>
+            
+            {!activeGame && (
+              <nav className="fixed bottom-0 left-0 right-0 bg-slate-900/95 backdrop-blur-lg border-t border-slate-800 safe-area-bottom">
+                <div className="flex justify-around py-2">
+                  {[
+                    { id: 'home', icon: Icons.Home, label: 'Главная' },
+                    { id: 'rating', icon: Icons.Trophy, label: 'Рейтинг' },
+                    { id: 'bonuses', icon: Icons.Star, label: 'Бонусы' },
+                    { id: 'profile', icon: Icons.User, label: 'Профиль' },
+                  ].map(tab => (
+                    <button key={tab.id} onClick={() => navigate(tab.id)}
+                      className={`flex flex-col items-center gap-1 px-4 py-2 rounded-xl transition-all ${activeTab === tab.id ? 'bg-purple-900/50 text-purple-400' : 'text-gray-400'}`}>
+                      <tab.icon active={activeTab === tab.id} />
+                      <span className="text-xs font-medium">{tab.label}</span>
+                    </button>
+                  ))}
+                </div>
+              </nav>
+            )}
+          </div>
+        </AppContext.Provider>
+      );
+    }
+
+    // ==================== LOADING SCREEN ====================
+    function LoadingScreen() {
+      return (
+        <div className="h-full flex flex-col items-center justify-center bg-gradient-to-b from-slate-950 via-slate-900 to-indigo-950">
+          <div className="text-6xl mb-4 animate-bounce">🎮</div>
+          <h1 className="text-3xl font-bold bg-gradient-to-r from-emerald-400 to-cyan-400 bg-clip-text text-transparent mb-2">GromCase</h1>
+          <div className="flex gap-1 mt-4">
+            {[0, 1, 2].map(i => <div key={i} className="w-3 h-3 bg-purple-500 rounded-full animate-bounce" style={{ animationDelay: `${i * 0.15}s` }}/>)}
+          </div>
+        </div>
+      );
+    }
+
+    // ==================== HOME PAGE ====================
+    function HomePage() {
+      const { balance, navigate, telegram, api, refreshBalance } = useApp();
+      const [crashHistory, setCrashHistory] = useState([3.82, 26.33, 36.97, 1.17, 1.48, 2.15]);
+
+      useEffect(() => {
+        api.getCrashState().then(data => {
+          if (data.history) setCrashHistory(data.history.map(g => g.crashPoint));
+        }).catch(() => {});
+      }, []);
+
+      const handleDeposit = async () => {
+        telegram.hapticFeedback('impact', 'medium');
+        telegram.showAlert('Для пополнения баланса используйте бота @GromCase_bot\n\nНапишите /start и нажмите "💳 Пополнить"');
+      };
+
+      return (
+        <div className="p-4 space-y-4 animate-fade-in">
+          <header className="flex items-center justify-between">
+            <h1 className="text-2xl font-bold bg-gradient-to-r from-emerald-400 to-cyan-400 bg-clip-text text-transparent">GromCase</h1>
+            <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 bg-slate-800/80 px-4 py-2 rounded-full border border-slate-700">
+                <Icons.Ton /><span className="font-semibold">{balance.ton.toFixed(2)}</span>
+              </div>
+              <button onClick={handleDeposit} className="w-10 h-10 bg-purple-600 hover:bg-purple-500 rounded-full flex items-center justify-center text-xl font-bold transition-all active:scale-95">+</button>
+            </div>
+          </header>
+
+          <div className="flex gap-2 overflow-x-auto scrollbar-hide py-1">
+            {crashHistory.slice(0, 6).map((mult, i) => (
+              <div key={i} onClick={() => navigate('home', 'crash')} className="flex-shrink-0 bg-slate-800/60 border border-slate-700 rounded-xl p-3 min-w-[75px] text-center active:scale-95 transition-transform">
+                <div className="text-xs text-gray-400 mb-1">КРАШ</div>
+                <div className="text-xl mb-1">🏆</div>
+                <div className={`text-sm font-semibold ${mult > 2 ? 'text-green-400' : 'text-gray-300'}`}>{mult.toFixed(2)}x</div>
+              </div>
+            ))}
+          </div>
+
+          <div onClick={() => navigate('home', 'crash')} className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-purple-900/80 via-indigo-900/80 to-slate-900 p-6 border border-purple-500/30 active:scale-[0.98] transition-transform">
+            <div className="relative z-10">
+              <h2 className="text-2xl font-extrabold text-white">БОНУС</h2>
+              <h3 className="text-xl font-bold text-purple-300">НА ПЕРВЫЕ ДЕПОЗИТЫ</h3>
+              <div className="text-4xl font-black text-transparent bg-clip-text bg-gradient-to-r from-purple-400 to-pink-400 mt-2">100%</div>
+            </div>
+            <div className="absolute right-2 bottom-2 text-6xl animate-float">🐸</div>
+          </div>
+
+          <div className="space-y-3">
+            {[
+              { title: 'Краш', tag: 'PVE', emoji: '🚀', gradient: 'from-purple-600/20', game: 'crash' },
+              { title: 'Кейсы', tag: 'PVP', emoji: '📦', gradient: 'from-amber-600/20', game: 'cases' },
+              { title: 'PVP БИТВЫ', tag: 'PVP', emoji: '⚔️', gradient: 'from-pink-600/20', game: 'pvp' },
+            ].map(card => (
+              <div key={card.game} onClick={() => navigate('home', card.game)} className={`relative overflow-hidden rounded-2xl bg-gradient-to-r ${card.gradient} to-slate-900 bg-slate-800 p-5 border border-slate-700 active:scale-[0.98] transition-all`}>
+                <div className="flex justify-between items-center">
+                  <div>
+                    <h3 className="text-xl font-bold text-white mb-2">{card.title}</h3>
+                    <span className="bg-purple-600 text-white text-xs font-semibold px-3 py-1 rounded-full">{card.tag}</span>
+                  </div>
+                  <div className="text-5xl">{card.emoji}</div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      );
+    }
+
+    // ==================== CRASH GAME ====================
+    function CrashGame() {
+      const { balance, setBalance, navigate, telegram, api, socket, refreshBalance } = useApp();
+      const [multiplier, setMultiplier] = useState(1.00);
+      const [gameStatus, setGameStatus] = useState('waiting');
+      const [history, setHistory] = useState([3.82, 26.33, 1.17, 2.45]);
+      const [betAmount, setBetAmount] = useState(0.1);
+      const [hasBet, setHasBet] = useState(false);
+      const [autoCashout, setAutoCashout] = useState(2.0);
+      const [autoEnabled, setAutoEnabled] = useState(false);
+      const [currentGameId, setCurrentGameId] = useState(null);
+      const [bets, setBets] = useState([]);
+
+      useEffect(() => {
+        // Load initial state
+        api.getCrashState().then(data => {
+          if (data.game) {
+            setCurrentGameId(data.game.id);
+            setGameStatus(data.game.status);
+            if (data.game.multiplier) setMultiplier(data.game.multiplier);
+          }
+          if (data.history) setHistory(data.history.map(g => g.crashPoint));
+        }).catch(() => {});
+
+        // Socket events
+        if (!socket) return;
+
+        socket.emit('join:crash');
+
+        socket.on('crash:newGame', (data) => {
+          setCurrentGameId(data.gameId);
+          setGameStatus('waiting');
+          setMultiplier(1.00);
+          setHasBet(false);
+          setBets([]);
+        });
+
+        socket.on('crash:start', () => {
+          setGameStatus('playing');
+        });
+
+        socket.on('crash:tick', (data) => {
+          setMultiplier(data.multiplier);
+        });
+
+        socket.on('crash:crashed', (data) => {
+          setGameStatus('crashed');
+          setMultiplier(data.crashPoint);
+          setHistory(prev => [data.crashPoint, ...prev].slice(0, 20));
+          if (hasBet) {
+            telegram.hapticFeedback('notification', 'error');
+            setHasBet(false);
+          }
+        });
+
+        socket.on('crash:bet', (data) => {
+          setBets(prev => [...prev, data.bet]);
+        });
+
+        socket.on('crash:cashout', (data) => {
+          setBets(prev => prev.map(b => b.id === data.betId ? { ...b, cashedOut: true, multiplier: data.multiplier } : b));
+        });
+
+        return () => {
+          socket.off('crash:newGame');
+          socket.off('crash:start');
+          socket.off('crash:tick');
+          socket.off('crash:crashed');
+          socket.off('crash:bet');
+          socket.off('crash:cashout');
+        };
+      }, [socket]);
+
+      const handleBet = async () => {
+        if (balance.ton < betAmount) {
+          telegram.showAlert('Недостаточно TON для ставки');
+          return;
+        }
+        try {
+          telegram.hapticFeedback('impact', 'medium');
+          await api.placeCrashBet('ton', betAmount, autoEnabled ? autoCashout : null);
+          setBalance(b => ({ ...b, ton: parseFloat((b.ton - betAmount).toFixed(2)) }));
+          setHasBet(true);
+        } catch (error) {
+          telegram.showAlert(error.message);
+        }
+      };
+
+      const handleCashout = async () => {
+        try {
+          telegram.hapticFeedback('notification', 'success');
+          const result = await api.cashoutCrash();
+          setBalance(b => ({ ...b, ton: parseFloat((b.ton + result.winAmount).toFixed(2)) }));
+          setHasBet(false);
+        } catch (error) {
+          telegram.showAlert(error.message);
+        }
+      };
+
+      return (
+        <div className="p-4 space-y-4 animate-slide-up">
+          <button onClick={() => navigate('home')} className="flex items-center gap-2 text-gray-400 hover:text-white"><Icons.Back /> Назад</button>
+          
+          <div className="relative h-52 flex flex-col items-center justify-center bg-slate-800/50 rounded-2xl border border-slate-700 overflow-hidden">
+            <div className={`text-6xl transition-all duration-300 ${gameStatus === 'playing' ? 'animate-rocket' : ''} ${gameStatus === 'crashed' ? 'animate-crash' : ''}`}>🚀</div>
+            <div className={`text-5xl font-black mt-2 transition-colors ${gameStatus === 'crashed' ? 'text-red-500' : gameStatus === 'waiting' ? 'text-gray-400' : multiplier > 2 ? 'text-green-400 animate-glow' : 'text-white'}`}>
+              {gameStatus === 'waiting' ? '⏳' : `${multiplier.toFixed(2)}x`}
+            </div>
+            {gameStatus === 'crashed' && <div className="text-red-400 text-sm mt-2">💥 Краш!</div>}
+            {gameStatus === 'waiting' && <div className="text-gray-400 text-sm mt-2">Следующий раунд...</div>}
+          </div>
+
+          <div className="flex gap-2 overflow-x-auto scrollbar-hide">
+            {history.slice(0, 10).map((mult, i) => (
+              <div key={i} className={`flex-shrink-0 px-3 py-1.5 rounded-full text-sm font-semibold ${mult >= 2 ? 'bg-green-500/20 text-green-400 border border-green-500/30' : 'bg-slate-700/50 text-gray-300'}`}>x{mult.toFixed(2)}</div>
+            ))}
+          </div>
+
+          <div className="flex gap-2">
+            <div className="flex items-center gap-2 bg-slate-800 px-4 py-3 rounded-xl border border-slate-700"><Icons.Ton /><span className="font-semibold">{balance.ton.toFixed(2)}</span></div>
+            <button className="flex-1 bg-gradient-to-r from-blue-600 to-blue-500 text-white font-bold py-3 px-4 rounded-xl flex items-center justify-center gap-2 active:scale-95">💎 КУПИТЬ</button>
+          </div>
+
+          <div className="bg-slate-800/80 rounded-2xl p-4 border border-slate-700 space-y-4">
+            <div className="flex justify-between text-sm">
+              <span className="text-gray-400">Ставка TON</span>
+              <span className="text-gray-400">Баланс: {balance.ton.toFixed(2)}</span>
+            </div>
+            
+            <div className="flex gap-2">
+              <button onClick={() => setBetAmount(Math.max(0.1, betAmount - 0.1))} className="w-12 h-12 bg-slate-700 rounded-xl text-xl font-bold active:bg-slate-600">−</button>
+              <div className="flex-1 bg-slate-900 rounded-xl flex items-center justify-center gap-2">
+                <span className="text-xl font-bold">{betAmount.toFixed(1)}</span><Icons.Ton />
+              </div>
+              <button onClick={() => setBetAmount(Math.min(balance.ton, betAmount + 0.1))} className="w-12 h-12 bg-slate-700 rounded-xl text-xl font-bold active:bg-slate-600">+</button>
+            </div>
+
+            <div className="flex gap-2">
+              {[0.1, 0.5, 1, 5].map(amt => (
+                <button key={amt} onClick={() => setBetAmount(amt)} className={`flex-1 py-2 rounded-xl font-semibold transition-all ${betAmount === amt ? 'bg-purple-600 text-white' : 'bg-slate-700 text-gray-300'}`}>{amt}</button>
+              ))}
+              <button onClick={() => setBetAmount(balance.ton)} className="flex-1 py-2 rounded-xl font-semibold bg-amber-600 text-white">MAX</button>
+            </div>
+
+            {hasBet ? (
+              <button onClick={handleCashout} disabled={gameStatus !== 'playing'} className="w-full bg-gradient-to-r from-amber-500 to-orange-500 text-black font-bold py-4 rounded-xl text-lg animate-pulse-glow active:scale-95 disabled:opacity-50">
+                💰 ЗАБРАТЬ {(betAmount * multiplier).toFixed(2)} TON
+              </button>
+            ) : (
+              <button onClick={handleBet} disabled={gameStatus !== 'playing' && gameStatus !== 'waiting'} className="w-full bg-gradient-to-r from-green-500 to-emerald-500 text-white font-bold py-4 rounded-xl text-lg active:scale-95 disabled:opacity-50">
+                🚀 ПОСТАВИТЬ {betAmount.toFixed(1)} TON
+              </button>
+            )}
+          </div>
+
+          <div className="bg-slate-800/80 rounded-2xl p-4 border border-slate-700">
+            <div className="flex items-center justify-between mb-3">
+              <span className="text-gray-300">Авто вывод</span>
+              <button onClick={() => setAutoEnabled(!autoEnabled)} className={`w-12 h-6 rounded-full transition-colors ${autoEnabled ? 'bg-purple-600' : 'bg-slate-700'}`}>
+                <div className={`w-5 h-5 bg-white rounded-full transition-transform mx-0.5 ${autoEnabled ? 'translate-x-6' : ''}`}/>
+              </button>
+            </div>
+            <div className="flex gap-2 flex-wrap">
+              {[1.5, 2, 5, 10].map(mult => (
+                <button key={mult} onClick={() => setAutoCashout(mult)} className={`px-4 py-2 rounded-xl font-semibold transition-all ${autoCashout === mult ? 'bg-purple-600 text-white' : 'bg-slate-700 text-gray-300'}`}>x{mult}</button>
+              ))}
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    // ==================== CASES GAME ====================
+    function CasesGame() {
+      const { balance, setBalance, navigate, telegram, api, refreshBalance } = useApp();
+      const [cases, setCases] = useState([]);
+      const [isOpening, setIsOpening] = useState(false);
+      const [openingCase, setOpeningCase] = useState(null);
+      const [prize, setPrize] = useState(null);
+      const [showPrize, setShowPrize] = useState(false);
+
+      useEffect(() => {
+        api.getCases().then(data => {
+          setCases(data.cases || []);
+        }).catch(() => {
+          // Fallback demo cases
+          setCases([
+            { id: 1, slug: 'daily', name: 'ЕЖЕДНЕВНЫЙ', price_stars: 0, is_free: true, items: [] },
+            { id: 2, slug: 'starter', name: 'СТАРТОВЫЙ', price_stars: 10, is_free: false, items: [] },
+            { id: 3, slug: 'premium', name: 'ПРЕМИУМ', price_stars: 50, is_free: false, items: [] },
+            { id: 4, slug: 'legendary', name: 'ЛЕГЕНДАРНЫЙ', price_ton: 0.5, is_free: false, items: [] },
+          ]);
+        });
+      }, []);
+
+      const openCase = async (caseItem) => {
+        telegram.hapticFeedback('impact', 'heavy');
+        setIsOpening(true);
+        setOpeningCase(caseItem);
+        setPrize(null);
+        setShowPrize(false);
+
+        try {
+          const result = await api.openCase(caseItem.slug);
+          
+          await new Promise(r => setTimeout(r, 2000));
+          
+          setPrize(result.item);
+          telegram.hapticFeedback('notification', 'success');
+          await refreshBalance();
+          
+        } catch (error) {
+          telegram.showAlert(error.message);
+        } finally {
+          setIsOpening(false);
+          setShowPrize(true);
+        }
+      };
+
+      return (
+        <div className="p-4 space-y-4 animate-slide-up">
+          <button onClick={() => navigate('home')} className="flex items-center gap-2 text-gray-400 hover:text-white"><Icons.Back /> Назад</button>
+          
+          <div className="text-center py-4">
+            <div className="text-6xl mb-3">📦</div>
+            <h2 className="text-2xl font-bold">Кейсы</h2>
+            <p className="text-gray-400">Открывай кейсы — выигрывай призы</p>
+          </div>
+
+          <div className="flex gap-2 justify-center">
+            <div className="flex items-center gap-2 bg-slate-800 px-4 py-2 rounded-full border border-amber-500/30">⭐<span className="font-bold">{balance.stars}</span></div>
+            <div className="flex items-center gap-2 bg-slate-800 px-4 py-2 rounded-full border border-blue-500/30"><Icons.Ton /><span className="font-bold">{balance.ton.toFixed(2)}</span></div>
+          </div>
+
+          {showPrize && prize && (
+            <div className="fixed inset-0 bg-black/80 flex items-center justify-center z-50 p-4" onClick={() => setShowPrize(false)}>
+              <div className="bg-slate-800 rounded-2xl p-8 text-center animate-prize-reveal border border-purple-500/50">
+                <div className="text-6xl mb-4">🎉</div>
+                <h3 className="text-2xl font-bold text-white mb-2">Поздравляем!</h3>
+                <div className="text-3xl font-black text-green-400">+{prize.rewardAmount} {prize.rewardType === 'ton' ? '💎' : '⭐'}</div>
+                <button onClick={() => setShowPrize(false)} className="mt-6 bg-purple-600 text-white font-bold py-3 px-8 rounded-xl">Отлично!</button>
+              </div>
+            </div>
+          )}
+
+          {isOpening && openingCase && (
+            <div className="fixed inset-0 bg-black/80 flex items-center justify-center z-50">
+              <div className="text-center">
+                <div className="text-8xl animate-case-open">📦</div>
+                <div className="text-xl font-bold text-white mt-4">Открываем...</div>
+              </div>
+            </div>
+          )}
+
+          <div className="grid grid-cols-2 gap-3">
+            {cases.map(caseItem => (
+              <div key={caseItem.id} onClick={() => openCase(caseItem)}
+                className="relative overflow-hidden bg-gradient-to-br from-purple-600 to-pink-600 rounded-2xl p-4 active:scale-95 transition-all border border-white/10">
+                {caseItem.is_free && <span className="absolute top-2 left-2 bg-green-500 text-white text-xs font-bold px-2 py-1 rounded-full">БЕСПЛАТНО</span>}
+                <div className="text-5xl mb-2 mt-4">{caseItem.is_free ? '🎁' : '📦'}</div>
+                <div className="font-bold text-white text-sm">{caseItem.name}</div>
+                <div className="text-xs text-white/80 mt-1">
+                  {caseItem.price_stars > 0 ? `${caseItem.price_stars} ⭐` : caseItem.price_ton > 0 ? `${caseItem.price_ton} TON` : 'Бесплатно'}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      );
+    }
+
+    // ==================== PVP GAME ====================
+    function PvpGame() {
+      const { balance, setBalance, navigate, telegram, api, refreshBalance } = useApp();
+      const [mode, setMode] = useState('stars');
+      const [betAmount, setBetAmount] = useState(50);
+      const [isSearching, setIsSearching] = useState(false);
+      const [isPlaying, setIsPlaying] = useState(false);
+      const [result, setResult] = useState(null);
+      const [wheelRotation, setWheelRotation] = useState(0);
+
+      const betOptions = { stars: [50, 100, 150], ton: [0.1, 0.5, 1] };
+
+      const startGame = async () => {
+        if (mode === 'stars' && balance.stars < betAmount) {
+          telegram.showAlert('Недостаточно звёзд!');
+          return;
+        }
+        if (mode === 'ton' && balance.ton < betAmount) {
+          telegram.showAlert('Недостаточно TON!');
+          return;
+        }
+
+        telegram.hapticFeedback('impact', 'heavy');
+        setIsSearching(true);
+        setResult(null);
+
+        try {
+          const battle = await api.createPvpBattle(mode, betAmount);
+          
+          setIsSearching(false);
+          setIsPlaying(true);
+          
+          // Simulate wheel spin
+          const isWin = Math.random() > 0.5;
+          setWheelRotation(1800 + (isWin ? 90 : 270));
+          
+          await new Promise(r => setTimeout(r, 5000));
+          
+          telegram.hapticFeedback('notification', isWin ? 'success' : 'error');
+          
+          if (isWin) {
+            const winnings = betAmount * 1.9;
+            setResult({ won: true, amount: winnings });
+          } else {
+            setResult({ won: false, amount: betAmount });
+          }
+          
+          await refreshBalance();
+          
+        } catch (error) {
+          telegram.showAlert(error.message);
+          setIsSearching(false);
+        }
+        
+        setIsPlaying(false);
+      };
+
+      return (
+        <div className="p-4 space-y-4 animate-slide-up">
+          <button onClick={() => navigate('home')} className="flex items-center gap-2 text-gray-400 hover:text-white"><Icons.Back /> Назад</button>
+
+          <div className="flex justify-between gap-4">
+            <div className="flex-1 bg-slate-800/60 rounded-2xl p-3 flex items-center gap-3 border border-pink-500/30">
+              <div className="w-12 h-12 rounded-full bg-pink-500 flex items-center justify-center text-2xl">👤</div>
+              <div><div className="font-semibold text-white">Вы</div><div className="text-sm text-pink-400">{betAmount} {mode === 'stars' ? '⭐' : '💎'}</div></div>
+            </div>
+            <div className="flex-1 bg-slate-800/60 rounded-2xl p-3 flex items-center gap-3 border border-cyan-500/30">
+              <div className="w-12 h-12 rounded-full bg-cyan-500 flex items-center justify-center text-2xl">{isSearching || isPlaying ? '👤' : '❓'}</div>
+              <div><div className="font-semibold text-white">{isSearching ? 'Поиск...' : isPlaying ? 'Игрок' : 'Ожидание'}</div></div>
+            </div>
+          </div>
+
+          <div className="relative mx-auto w-56 h-56">
+            <div className="w-full h-full rounded-full transition-transform duration-[5000ms] ease-out"
+              style={{ background: 'conic-gradient(from 0deg, #ec4899 0deg, #ec4899 180deg, #06b6d4 180deg, #06b6d4 360deg)', transform: `rotate(${wheelRotation}deg)` }}>
+              <div className="absolute inset-0 flex items-center justify-center">
+                <div className="w-14 h-14 rounded-full bg-slate-900 flex items-center justify-center border-4 border-slate-700">
+                  <span className="text-xs font-semibold text-gray-400">{isSearching ? '🔍' : isPlaying ? '🎰' : result ? (result.won ? '🎉' : '😢') : 'VS'}</span>
+                </div>
+              </div>
+            </div>
+            <div className="absolute top-0 left-1/2 -translate-x-1/2 -translate-y-1"><div className="w-0 h-0 border-l-[8px] border-r-[8px] border-t-[12px] border-transparent border-t-white"/></div>
+          </div>
+
+          {result && (
+            <div className={`text-center p-4 rounded-2xl animate-fade-in ${result.won ? 'bg-green-500/20 border border-green-500/50' : 'bg-red-500/20 border border-red-500/50'}`}>
+              <div className="text-2xl font-bold mb-1">{result.won ? '🎉 Победа!' : '😢 Поражение'}</div>
+              <div className={`text-lg font-semibold ${result.won ? 'text-green-400' : 'text-red-400'}`}>{result.won ? '+' : '-'}{result.amount} {mode === 'stars' ? '⭐' : '💎'}</div>
+              <button onClick={() => { setResult(null); setWheelRotation(0); }} className="mt-3 bg-purple-600 text-white font-bold py-2 px-6 rounded-xl">Играть ещё</button>
+            </div>
+          )}
+
+          {!isSearching && !isPlaying && !result && (
+            <>
+              <div className="flex gap-2 justify-center">
+                {['stars', 'ton'].map(m => (
+                  <button key={m} onClick={() => { setMode(m); setBetAmount(betOptions[m][0]); }} className={`px-6 py-2 rounded-xl font-semibold ${mode === m ? 'bg-purple-600 text-white' : 'bg-slate-700 text-gray-400'}`}>
+                    {m === 'stars' ? '⭐ Звёзды' : '💎 TON'}
+                  </button>
+                ))}
+              </div>
+              <div className="flex gap-2 justify-center">
+                {betOptions[mode].map(amt => (
+                  <button key={amt} onClick={() => setBetAmount(amt)} className={`flex-1 max-w-[100px] py-3 rounded-xl font-bold ${betAmount === amt ? 'bg-amber-500 text-black' : 'bg-amber-500/60 text-black'}`}>{amt}</button>
+                ))}
+              </div>
+              <button onClick={startGame} className="w-full bg-gradient-to-r from-purple-600 to-pink-600 text-white font-bold py-4 rounded-xl text-lg active:scale-95">⚔️ Начать битву</button>
+            </>
+          )}
+
+          {isSearching && <div className="text-center text-gray-400"><div className="animate-spin text-4xl mb-2">🔍</div>Поиск соперника...</div>}
+        </div>
+      );
+    }
+
+    // ==================== RATING PAGE ====================
+    function RatingPage() {
+      const { api } = useApp();
+      const [leaders, setLeaders] = useState([]);
+
+      useEffect(() => {
+        api.getLeaderboard().then(data => setLeaders(data.leaderboard || [])).catch(() => {});
+      }, []);
+
+      return (
+        <div className="p-4 space-y-4 animate-fade-in">
+          <div className="text-center py-6">
+            <div className="text-6xl mb-3">🏆</div>
+            <h2 className="text-2xl font-bold">Рейтинг</h2>
+          </div>
+          <div className="space-y-3">
+            {leaders.map((player, index) => (
+              <div key={player.id} className={`flex items-center gap-3 p-4 rounded-2xl border ${index === 0 ? 'bg-amber-500/10 border-amber-500/30' : index === 1 ? 'bg-gray-400/10 border-gray-400/30' : index === 2 ? 'bg-amber-700/10 border-amber-700/30' : 'bg-slate-800/60 border-slate-700'}`}>
+                <div className={`w-10 h-10 rounded-full flex items-center justify-center font-bold ${index === 0 ? 'bg-amber-500 text-black' : index === 1 ? 'bg-gray-400 text-black' : index === 2 ? 'bg-amber-700 text-white' : 'bg-slate-700 text-white'}`}>
+                  {index < 3 ? ['🥇', '🥈', '🥉'][index] : index + 1}
+                </div>
+                <div className="flex-1">
+                  <div className="font-semibold text-white">{player.username || player.firstName}</div>
+                  <div className="text-sm text-gray-400">Уровень {player.level}</div>
+                </div>
+                <div className="text-right">
+                  <div className="font-bold text-purple-400">{player.totalWagered?.toLocaleString()}</div>
+                  <div className="text-xs text-gray-400">потрачено</div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      );
+    }
+
+    // ==================== BONUSES PAGE ====================
+    function BonusesPage() {
+      const { api, telegram, refreshBalance } = useApp();
+      const [dailyStreak, setDailyStreak] = useState(0);
+
+      const claimDaily = async () => {
+        try {
+          telegram.hapticFeedback('notification', 'success');
+          const result = await api.claimDailyReward();
+          telegram.showAlert(`Получено ${result.reward} ⭐\nСерия: ${result.streak} дней`);
+          setDailyStreak(result.streak);
+          await refreshBalance();
+        } catch (error) {
+          telegram.showAlert(error.message);
+        }
+      };
+
+      return (
+        <div className="p-4 space-y-4 animate-fade-in">
+          <div className="text-center py-6">
+            <div className="text-6xl mb-3">⭐</div>
+            <h2 className="text-2xl font-bold">Бонусы</h2>
+          </div>
+
+          <div className="bg-gradient-to-r from-purple-900/50 to-pink-900/50 rounded-2xl p-4 border border-purple-500/30">
+            <div className="flex justify-between items-center mb-3">
+              <span className="font-semibold">🔥 Серия входов</span>
+              <span className="text-amber-400 font-bold">{dailyStreak} дней</span>
+            </div>
+            <div className="flex gap-1">
+              {[1, 2, 3, 4, 5, 6, 7].map(day => (
+                <div key={day} className={`flex-1 h-2 rounded-full ${day <= dailyStreak ? 'bg-amber-500' : 'bg-slate-700'}`}/>
+              ))}
+            </div>
+            <button onClick={claimDaily} className="w-full mt-4 bg-gradient-to-r from-amber-500 to-orange-500 text-black font-bold py-3 rounded-xl active:scale-95">🎁 Забрать бонус</button>
+          </div>
+
+          <div className="space-y-3">
+            {[
+              { name: 'Подписка на канал', reward: 50, emoji: '📢' },
+              { name: 'Пригласить друга', reward: 25, emoji: '👥' },
+              { name: 'Сыграть 5 игр', reward: 30, emoji: '🎮' },
+            ].map((task, i) => (
+              <div key={i} className="bg-slate-800/60 rounded-2xl p-4 border border-slate-700 flex items-center gap-3">
+                <div className="text-3xl">{task.emoji}</div>
+                <div className="flex-1"><div className="font-semibold text-white">{task.name}</div></div>
+                <div className="text-right"><div className="text-amber-400 font-bold">+{task.reward} ⭐</div></div>
+              </div>
+            ))}
+          </div>
+        </div>
+      );
+    }
+
+    // ==================== PROFILE PAGE ====================
+    function ProfilePage() {
+      const { telegram, balance, user, api, refreshBalance } = useApp();
+      const [transactions, setTransactions] = useState([]);
+      const [referralInfo, setReferralInfo] = useState(null);
+
+      useEffect(() => {
+        api.getTransactions(10).then(data => setTransactions(data.transactions || [])).catch(() => {});
+        api.getReferralInfo().then(data => setReferralInfo(data)).catch(() => {});
+      }, []);
+
+      const handleInvite = () => {
+        if (!referralInfo) return;
+        telegram.shareUrl(referralInfo.referralLink, '🎮 Играй в GromCase! Получи 5 ⭐ бонус!');
+      };
+
+      const handleWithdraw = async (currency) => {
+        telegram.hapticFeedback('impact', 'medium');
+        const amount = currency === 'stars' ? balance.stars : balance.ton;
+        const min = currency === 'stars' ? 100 : 0.5;
+        if (amount < min) {
+          telegram.showAlert(`Минимальная сумма вывода: ${min} ${currency === 'stars' ? '⭐' : 'TON'}`);
+          return;
+        }
+        telegram.showAlert('Для вывода средств напишите в поддержку @gromcase_support');
+      };
+
+      return (
+        <div className="p-4 space-y-4 animate-fade-in pb-8">
+          <div className="text-center py-4">
+            <div className="w-24 h-24 mx-auto rounded-full bg-gradient-to-br from-purple-500 to-pink-500 flex items-center justify-center text-4xl border-4 border-purple-400">👤</div>
+            <h2 className="text-xl font-bold text-white mt-4">{user?.firstName || 'Player'}</h2>
+            <p className="text-gray-400 text-sm">ID: {user?.telegramId || user?.id || '—'}</p>
+          </div>
+
+          <div className="bg-slate-800/60 rounded-2xl p-4 border border-slate-700">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 bg-amber-500 rounded-lg flex items-center justify-center text-black font-bold">{user?.level || 1}</div>
+              <div className="flex-1">
+                <div className="flex justify-between text-sm mb-1">
+                  <span className="text-white font-semibold">Уровень {user?.level || 1}</span>
+                </div>
+                <div className="h-2 bg-slate-700 rounded-full overflow-hidden">
+                  <div className="h-full bg-gradient-to-r from-amber-500 to-yellow-400 rounded-full" style={{ width: '30%' }}/>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            <h3 className="font-semibold text-white">Баланс</h3>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="bg-slate-800/60 rounded-xl p-4 border border-amber-500/30 flex items-center justify-center gap-2">⭐<span className="text-xl font-bold">{balance.stars}</span></div>
+              <div className="bg-slate-800/60 rounded-xl p-4 border border-blue-500/30 flex items-center justify-center gap-2"><Icons.Ton /><span className="text-xl font-bold">{balance.ton.toFixed(2)}</span></div>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <button onClick={() => handleWithdraw('stars')} className="bg-slate-800 border border-amber-500/30 rounded-xl py-3 font-semibold text-amber-400 active:scale-95">📤 Вывести ⭐</button>
+              <button onClick={() => handleWithdraw('ton')} className="bg-slate-800 border border-blue-500/30 rounded-xl py-3 font-semibold text-blue-400 active:scale-95">📤 Вывести 💎</button>
+            </div>
+          </div>
+
+          <div className="bg-slate-800/60 rounded-2xl p-4 border border-slate-700 space-y-3">
+            <div className="flex justify-around text-center">
+              <div><div className="text-xl font-bold text-purple-400">{referralInfo?.totalReferrals || 0}</div><div className="text-xs text-gray-400">приглашено</div></div>
+              <div><div className="text-xl font-bold text-amber-400">{referralInfo?.earningsStars || 0} ⭐</div><div className="text-xs text-gray-400">заработано</div></div>
+            </div>
+            <button onClick={handleInvite} className="w-full bg-gradient-to-r from-purple-600 to-indigo-600 text-white font-bold py-3 rounded-xl flex items-center justify-center gap-2 active:scale-95">📨 Пригласить друга</button>
+          </div>
+
+          <div className="space-y-3">
+            <h3 className="font-semibold text-white">📋 История операций</h3>
+            <div className="bg-slate-800/60 rounded-2xl border border-slate-700 overflow-hidden">
+              {transactions.length === 0 ? (
+                <div className="p-6 text-center text-gray-400"><div className="text-3xl mb-2">📭</div>Пока нет операций</div>
+              ) : (
+                <div className="divide-y divide-slate-700 max-h-60 overflow-y-auto">
+                  {transactions.map(tx => (
+                    <div key={tx.id} className="p-3 flex items-center gap-3">
+                      <div className={`w-8 h-8 rounded-full flex items-center justify-center text-sm ${tx.type === 'win' || tx.type === 'bonus' ? 'bg-green-500/20 text-green-400' : 'bg-red-500/20 text-red-400'}`}>
+                        {tx.type === 'win' ? '↑' : tx.type === 'bonus' ? '🎁' : '↓'}
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <div className="font-medium text-sm truncate">{tx.description}</div>
+                        <div className="text-xs text-gray-400">{new Date(tx.createdAt).toLocaleDateString()}</div>
+                      </div>
+                      <div className={`font-bold text-sm ${parseFloat(tx.amount) > 0 ? 'text-green-400' : 'text-red-400'}`}>
+                        {parseFloat(tx.amount) > 0 ? '+' : ''}{tx.amount} {tx.currency === 'stars' ? '⭐' : '💎'}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div className="text-center text-xs text-gray-500 pb-4">GromCase v1.0.0</div>
+        </div>
+      );
+    }
+
+    // ==================== RENDER ====================
+    const root = ReactDOM.createRoot(document.getElementById('root'));
+    root.render(<GromCaseApp />);
+  </script>
+</body>
+</html>
